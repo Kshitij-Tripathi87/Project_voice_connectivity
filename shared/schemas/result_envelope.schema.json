@@ -4,17 +4,45 @@
   "description": "Result returned from PC to phone after task execution or during its lifecycle.",
   "type": "object",
   "properties": {
-    "message_id": {"type": "string", "format": "uuid"},
-    "task_id": {"type": "string", "format": "uuid"},
-    "step_id": {"type": "string", "format": "uuid"},
+    "message_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "task_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "step_id": {
+      "type": "string",
+      "format": "uuid"
+    },
     "state": {
       "type": "string",
-      "enum": ["accepted", "running", "needs_user_session", "paused", "failed", "succeeded", "cancelled"]
+      "enum": [
+        "accepted",
+        "running",
+        "needs_user_session",
+        "paused",
+        "failed",
+        "succeeded",
+        "cancelled"
+      ]
     },
-    "timestamp": {"type": "string", "format": "date-time"},
+    "timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
     "exit_class": {
       "type": "string",
-      "enum": ["SUCCESS", "PARTIAL", "ERROR", "DENIED", "TIMEOUT", "RESOURCE_LIMIT", "VERIFICATION_FAILED"]
+      "enum": [
+        "SUCCESS",
+        "PARTIAL",
+        "ERROR",
+        "DENIED",
+        "TIMEOUT",
+        "RESOURCE_LIMIT",
+        "VERIFICATION_FAILED"
+      ]
     },
     "output_ref": {
       "type": "string",
@@ -22,13 +50,38 @@
     },
     "evidence_refs": {
       "type": "array",
-      "items": {"type": "string", "format": "uuid"}
+      "items": {
+        "type": "string",
+        "format": "uuid"
+      }
     },
-    "content_hash": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
-    "verification_verdict": {"type": "string", "enum": ["pass", "fail", "inconclusive"]},
-    "retryable": {"type": "boolean"},
-    "error": {"type": "string", "maxLength": 2048}
+    "content_hash": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "verification_verdict": {
+      "type": "string",
+      "enum": [
+        "pass",
+        "fail",
+        "inconclusive"
+      ]
+    },
+    "retryable": {
+      "type": "boolean"
+    },
+    "error": {
+      "type": "string",
+      "maxLength": 2048
+    }
   },
-  "required": ["message_id", "task_id", "step_id", "state", "timestamp", "exit_class"],
+  "required": [
+    "message_id",
+    "task_id",
+    "step_id",
+    "state",
+    "timestamp",
+    "exit_class"
+  ],
   "additionalProperties": false
 }
