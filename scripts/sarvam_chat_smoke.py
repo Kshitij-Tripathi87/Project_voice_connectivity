@@ -18,7 +18,7 @@ def load_local_key() -> str | None:
         for raw_line in env_file.read_text(encoding="utf-8").splitlines():
             line = raw_line.strip()
             if line.startswith("SARVAM_API_KEY="):
-                value = line.partition("=")[2].strip().strip("\\"").strip("'")
+                value = line.partition("=")[2].strip().strip('"').strip("'")
                 if value and not os.environ.get("SARVAM_API_KEY"):
                     os.environ["SARVAM_API_KEY"] = value
                 break
