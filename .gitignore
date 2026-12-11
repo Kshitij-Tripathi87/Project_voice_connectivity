@@ -34,6 +34,11 @@ Thumbs.db
 # Logs
 *.log
 
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
 # Project-specific
 *.pem
 *.key
