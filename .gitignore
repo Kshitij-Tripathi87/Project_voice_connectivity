@@ -1,0 +1,43 @@
+# Compiled python
+__pycache__/
+*.py[cod]
+*.so
+.Python
+*.egg-info/
+*.egg
+
+# Virtual environment
+.venv/
+venv/
+ENV/
+env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Go
+pc/agent-core/bin/
+
+# Gradle/Kotlin
+.gradle/
+build/
+local.properties
+*.iml
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Project-specific
+*.pem
+*.key
+*.crt
+*.cer
+*.db
+*.sqlite

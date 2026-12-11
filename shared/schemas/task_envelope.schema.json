@@ -1,0 +1,106 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Vanessa Task Envelope",
+  "description": "Signed/authenticated envelope for delegating a task from phone to PC.",
+  "type": "object",
+  "properties": {
+    "protocol_version": {
+      "type": "string",
+      "pattern": "^1\\.\\d+\\.\\d+$",
+      "description": "Semantic version of the protocol (major.minor.patch)."
+    },
+    "message_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "task_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "task_revision": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "idempotency_key": {
+      "type": "string",
+      "minLength": 1
+    },
+    "issued_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "expires_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "issuer_device_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "target_device_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "allowed_tools": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 1
+    },
+    "scopes": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": { "type": "string" }
+      }
+    },
+    "limits": {
+      "type": "object",
+      "properties": {
+        "max_runtime_seconds": { "type": "integer", "minimum": 1 },
+        "max_output_bytes": { "type": "integer", "minimum": 1 }
+      },
+      "required": ["max_runtime_seconds", "max_output_bytes"]
+    },
+    "disconnect_policy": {
+      "type": "string",
+      "enum": ["continue_pre_authorized_bounded_steps", "stop"]
+    },
+    "approval_refs": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "verification_plan_ref": {
+      "type": "string",
+      "minLength": 1
+    },
+    "payload_ref": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Content-addressed reference to the actual task payload (the natural language goal and step definitions)."
+    }
+  },
+  "required": [
+    "protocol_version",
+    "message_id",
+    "task_id",
+    "task_revision",
+    "idempotency_key",
+    "issued_at",
+    "expires_at",
+    "issuer_device_id",
+    "target_device_id",
+    "allowed_tools",
+    "scopes",
+    "limits",
+    "disconnect_policy",
+    "verification_plan_ref",
+    "payload_ref"
+  ],
+  "additionalProperties": false
+}
