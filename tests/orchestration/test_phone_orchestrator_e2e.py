@@ -168,6 +168,25 @@ def test_transfer_approval_is_one_time(runtime):
         orchestrator.dispatch_transfer(task_id)
 
 
+ 
+def test_pc_unavailable_before_dispatch_does_not_consume_approval(runtime):
+    orchestrator, _store, _pc, _plan, _source, _destination_root = runtime
+    task_id, candidate = create_and_search(runtime)
+    challenge = orchestrator.prepare_transfer(task_id, candidate.candidate_id)
+    orchestrator.approve_transfer(
+        task_id, challenge.challenge_id, challenge.transfer_digest,
+        ApprovalProof(method=ApprovalMethod.SECURE_UI, assertion_id="test-user-gesture"),
+    )
+
+    def unavailable(_request):
+        raise ConnectionError("PC unavailable")
+
+    orchestrator.pc = PCWorkerClient(unavailable)
+    with pytest.raises(OrchestrationError, match="no transfer was sent"):
+        orchestrator.dispatch_transfer(task_id)
+    assert orchestrator.get_task(task_id)["state"] == "approved"
+
+
 def test_source_change_after_approval_cannot_produce_success(runtime):
     orchestrator, _store, _pc, _plan, source, destination_root = runtime
     task_id, candidate = create_and_search(runtime)
