@@ -385,6 +385,17 @@ class PhoneOrchestrator:
         """Consume the approval once, dispatch to Go, and verify the result contract."""
         task = self.store.get_task(task_id)
         challenge = self._load_challenge(task_id)
+
+        # Re-accept before consuming approval. This operation is idempotent
+        # and rehydrates the PC worker after restart, but does not transfer
+        # anything. If the PC is unavailable, the approval remains usable.
+        try:
+            self.pc.accept(task["envelope"])
+        except Exception as exc:
+            raise OrchestrationError(
+                "PC did not accept the persisted task; no transfer was sent and approval remains available"
+            ) from exc
+
         try:
             self.store.claim_transfer_dispatch(
                 task_id, challenge.challenge_id, challenge.transfer_digest, challenge.policy_digest,
@@ -402,10 +413,6 @@ class PhoneOrchestrator:
             "expires_at": challenge.expires_at,
         }
         try:
-            # Re-accept is idempotent. It restores the worker's in-memory
-            # envelope context after a PC process restart before the transfer
-            # request is delivered.
-            self.pc.accept(task["envelope"])
             result = self.pc.transfer(request)
         except Exception as exc:
             # The remote side may have committed before the response was lost.
