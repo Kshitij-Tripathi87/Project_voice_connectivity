@@ -20,7 +20,7 @@ jobs:
         shell: pwsh
         env:
           REPOSITORY: ${{ github.repository }}
-          REF_NAME: ${{ github.head_ref || github.ref_name }}
+          REF_NAME: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           $ref = [uri]::EscapeDataString($env:REF_NAME)
           $uri = "https://api.github.com/repos/$($env:REPOSITORY)/zipball/$ref"
