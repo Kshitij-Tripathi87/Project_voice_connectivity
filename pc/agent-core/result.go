@@ -11,7 +11,7 @@ type ResultEnvelope struct {
 	Timestamp    string   `json:"timestamp"`
 	ExitClass    string   `json:"exit_class"`
 	OutputRef    string   `json:"output_ref,omitempty"`
-	EvidenceRefs []string `json:"evidence_refs"`
+	EvidenceRefs []string `json:"evidence_refs,omitempty"`
 	ContentHash  string   `json:"content_hash,omitempty"`
 	Verification string   `json:"verification_verdict,omitempty"`
 	Retryable    bool     `json:"retryable"`

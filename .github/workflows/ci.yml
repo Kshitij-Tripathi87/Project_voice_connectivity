@@ -1,0 +1,61 @@
+name: Vanessa M4 validation
+
+on:
+  push:
+    branches: [main, "feat/m4-phone-orchestrator"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-python-go:
+    runs-on: windows-latest
+    steps:
+      # This repository uses Git's SHA-256 object format. The hosted runner's
+      # checkout action initializes SHA-1 repositories, so fetch a source
+      # archive rather than using git clone/checkout.
+      - name: Download source snapshot
+        shell: pwsh
+        env:
+          REPOSITORY: ${{ github.repository }}
+          REF_NAME: ${{ github.head_ref || github.ref_name }}
+        run: |
+          $ref = [uri]::EscapeDataString($env:REF_NAME)
+          $uri = "https://api.github.com/repos/$($env:REPOSITORY)/zipball/$ref"
+          $archive = Join-Path $env:RUNNER_TEMP "vanessa-source.zip"
+          $extract = Join-Path $env:RUNNER_TEMP "vanessa-source"
+          Invoke-WebRequest -Uri $uri -OutFile $archive -Headers @{ "Accept" = "application/vnd.github+json" }
+          Expand-Archive -Path $archive -DestinationPath $extract
+          $root = Get-ChildItem -Path $extract -Directory | Select-Object -First 1
+          if (-not $root) { throw "GitHub source archive contained no repository root." }
+          Get-ChildItem -Path $root.FullName -Force | ForEach-Object {
+            Copy-Item -LiteralPath $_.FullName -Destination $env:GITHUB_WORKSPACE -Recurse -Force
+          }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.x"
+          cache-dependency-path: pc/agent-core/go.mod
+      - name: Install Python test dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Go tests and vet
+        working-directory: pc/agent-core
+        run: |
+          go test ./...
+          go vet ./...
+      - name: Build real PC worker
+        working-directory: pc/agent-core
+        run: |
+          New-Item -ItemType Directory -Force bin | Out-Null
+          go build -o bin/flagship.exe ./cmd/flagship
+      - name: Python contract, policy and end-to-end tests
+        shell: pwsh
+        run: |
+          $env:PYTHONPATH = "shared/python"
+          python -m pytest tests/ -q

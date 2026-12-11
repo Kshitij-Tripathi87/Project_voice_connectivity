@@ -67,3 +67,55 @@ func TestLedgerDifferentTaskIDAccepted(t *testing.T) {
 		t.Fatalf("different task must be accepted: new=%v err=%v", new, err)
 	}
 }
+
+func TestLedgerRejectsChangedEnvelopeForSameTaskID(t *testing.T) {
+	dir := t.TempDir()
+	l, err := NewLedger(filepath.Join(dir, "ledger"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	original := testEnvelope("pc-1", now)
+	env1, err := Parse(envelopeJSON(t, original), "pc-1", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Accept(env1); err != nil {
+		t.Fatal(err)
+	}
+
+	changed := testEnvelope("pc-1", now)
+	changed["scopes"] = map[string][]string{"filesystem.read": {"/attacker-controlled"}}
+	env2, err := Parse(envelopeJSON(t, changed), "pc-1", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Accept(env2); err == nil {
+		t.Fatal("same task ID with modified scopes must be rejected")
+	}
+}
+
+func TestWorkerDoesNotReplaceAcceptedEnvelopeOnCollision(t *testing.T) {
+	now := time.Now()
+	w, err := NewWorker("pc-1", filepath.Join(t.TempDir(), "ledger"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := testEnvelope("pc-1", now)
+	if _, err := w.Accept(envelopeJSON(t, original), now); err != nil {
+		t.Fatal(err)
+	}
+	changed := testEnvelope("pc-1", now)
+	changed["scopes"] = map[string][]string{"filesystem.read": {"/attacker-controlled"}}
+	if _, err := w.Accept(envelopeJSON(t, changed), now); err == nil {
+		t.Fatal("modified duplicate envelope must be rejected")
+	}
+	got, err := w.accepted("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := got.Scopes["filesystem.read"]
+	if len(roots) != 1 || roots[0] != "/approved/folder" {
+		t.Fatalf("accepted scope was replaced: %#v", roots)
+	}
+}

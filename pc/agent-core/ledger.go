@@ -4,7 +4,9 @@
 package pc
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -45,6 +47,26 @@ func (l *Ledger) Accept(env *TaskEnvelope) (new bool, err error) {
 	defer l.mu.Unlock()
 
 	if l.seen[env.TaskID] {
+		final := filepath.Join(l.dir, env.TaskID+".json")
+		data, readErr := os.ReadFile(final)
+		if readErr != nil {
+			return false, fmt.Errorf("ledger entry for task %s cannot be read: %w", env.TaskID, readErr)
+		}
+		var existing TaskEnvelope
+		if decodeErr := json.Unmarshal(data, &existing); decodeErr != nil {
+			return false, fmt.Errorf("ledger entry for task %s is corrupt: %w", env.TaskID, decodeErr)
+		}
+		existingCanonical, marshalErr := json.Marshal(&existing)
+		if marshalErr != nil {
+			return false, marshalErr
+		}
+		incomingCanonical, marshalErr := json.Marshal(env)
+		if marshalErr != nil {
+			return false, marshalErr
+		}
+		if !bytes.Equal(existingCanonical, incomingCanonical) {
+			return false, fmt.Errorf("task id %s already accepted with a different envelope", env.TaskID)
+		}
 		return false, nil
 	}
 	data, err := json.MarshalIndent(env, "", "  ")

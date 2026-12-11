@@ -87,7 +87,7 @@ func (w *Worker) executeCopy(taskID, stepIDVal, srcPath string, req TransferRequ
 	return &ResultEnvelope{
 		MessageID: newUUID(), TaskID: taskID, StepID: stepIDVal,
 		State: "succeeded", Timestamp: nowRFC3339(),
-		ExitClass: "SUCCESS", ContentHash: gotHash,
+		ExitClass: "SUCCESS", EvidenceRefs: []string{}, ContentHash: gotHash,
 		Verification: "pass", Retryable: false,
 	}
 }

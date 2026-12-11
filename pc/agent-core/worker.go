@@ -42,8 +42,14 @@ func (w *Worker) Accept(data []byte, now time.Time) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	// Persist and collision-check before exposing the envelope to execution.
+	// A rejected duplicate must never replace the original in-memory scopes.
+	isNew, err := w.ledger.Accept(env)
+	if err != nil {
+		return false, err
+	}
 	w.tasks[env.TaskID] = env
-	return w.ledger.Accept(env)
+	return isNew, nil
 }
 
 func (w *Worker) accepted(taskID string) (*TaskEnvelope, error) {
