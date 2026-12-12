@@ -1,3 +1,4 @@
+-r requirements.txt
 pydantic>=2.6,<3
 jsonschema>=4.21,<5
 pytest>=8,<10

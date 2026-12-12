@@ -1,0 +1,77 @@
+[
+  {
+    "path": "/a/b/c",
+    "root": "/a/b",
+    "expected": true
+  },
+  {
+    "path": "/a/b/c",
+    "root": "/a/b/",
+    "expected": true
+  },
+  {
+    "path": "/a/b/c",
+    "root": "/x",
+    "expected": false
+  },
+  {
+    "path": "/a/b/../c",
+    "root": "/a",
+    "expected": false
+  },
+  {
+    "path": "/a/b/../c",
+    "root": "/a/c",
+    "expected": false
+  },
+  {
+    "path": "C:\\Users\\name\\file.txt",
+    "root": "C:\\Users\\name",
+    "expected": true
+  },
+  {
+    "path": "C:\\Users\\name\\..\\Public",
+    "root": "C:\\Users",
+    "expected": false
+  },
+  {
+    "path": "/a//b",
+    "root": "/a/b",
+    "expected": true
+  },
+  {
+    "path": "/a/./b",
+    "root": "/a/b",
+    "expected": true
+  },
+  {
+    "path": "/HOME/user/docs",
+    "root": "/home/user",
+    "expected": true
+  },
+  {
+    "path": "/home/user/DOCS/file.txt",
+    "root": "/home/user/docs",
+    "expected": true
+  },
+  {
+    "path": "/home/user/../etc/passwd",
+    "root": "/home",
+    "expected": false
+  },
+  {
+    "path": "/home/user/./file",
+    "root": "/home/user",
+    "expected": true
+  },
+  {
+    "path": "/",
+    "root": "/",
+    "expected": true
+  },
+  {
+    "path": "/tmp",
+    "root": "/",
+    "expected": true
+  }
+]

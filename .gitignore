@@ -41,3 +41,5 @@ Thumbs.db
 *.cer
 *.db
 *.sqlite
+# Local secrets written by `elevenlabs onboard`
+/.env

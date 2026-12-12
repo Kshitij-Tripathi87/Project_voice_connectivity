@@ -17,10 +17,22 @@ class PolicyEngineTest {
         risk: RiskClass = RiskClass.R0,
         scopes: List<String> = emptyList(),
     ) = ToolManifest(
-        toolId = toolId, version = "1.0.0", publisher = Publisher.FIRST_PARTY,
+        tool_id = toolId,
+        version = "1.0.0",
+        publisher = Publisher.FIRST_PARTY,
         platforms = listOf(Platform.ANDROID, Platform.WINDOWS),
-        riskClass = risk, requiredScopes = scopes,
+        risk_class = risk,
+        required_scopes = scopes,
+        data_classes = emptyList(),
+        input_schema = emptyMap(),
+        output_schema = null,
+        network_destinations = null,
         idempotency = Idempotency.TRUE,
+        timeout = null,
+        resource_limits = null,
+        cancellation = null,
+        verification = null,
+        credential_mode = null,
     )
 
     private fun action(
@@ -32,13 +44,15 @@ class PolicyEngineTest {
         involvesSecrets: Boolean = false,
         involvesSecureScreen: Boolean = false,
         destructive: Boolean = false,
+        externalEffect: Boolean = false,
         financial: Boolean = false,
         modifiesPolicy: Boolean = false,
     ) = ActionContext(
-        toolId = toolId, toolVersion = "1.0.0", arguments = args,
-        targetResource = target, destination = destination, amount = amount,
-        involvesSecrets = involvesSecrets, involvesSecureScreen = involvesSecureScreen,
-        destructive = destructive, financial = financial, modifiesPolicy = modifiesPolicy,
+        tool_id = toolId, tool_version = "1.0.0", arguments = args,
+        target_resource = target, destination = destination, amount = amount,
+        involves_secrets = involvesSecrets, involves_secure_screen = involvesSecureScreen,
+        destructive = destructive, external_effect = externalEffect,
+        financial = financial, modifies_policy = modifiesPolicy,
     )
 
     @Test
@@ -132,9 +146,8 @@ class PolicyEngineTest {
     }
 
     @Test
-    fun destructiveRaisesRiskToR3() {
-        val d = PolicyEngine(ScopeSet()).evaluate(manifest(risk = RiskClass.R2), action(destructive = true))
-        assertEquals(RiskClass.R3, d.riskClass)
-        assertEquals(Decision.APPROVAL_REQUIRED, d.decision)
+    fun externalEffectRaisesRiskToR2() {
+        val d = PolicyEngine(ScopeSet()).evaluate(manifest(risk = RiskClass.R0), action(externalEffect = true))
+        assertEquals(RiskClass.R2, d.riskClass)
     }
 }
