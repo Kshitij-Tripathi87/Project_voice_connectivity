@@ -94,7 +94,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Android unit tests and debug APK
         run: |
-          ./gradlew --no-daemon :core-domain:test :policy-engine:test :orchestration:test :app:testDebugUnitTest :app:assembleDebug
+          bash ./gradlew --no-daemon :core-domain:test :policy-engine:test :orchestration:test :app:testDebugUnitTest :app:assembleDebug
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
