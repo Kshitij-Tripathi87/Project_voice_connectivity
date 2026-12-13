@@ -1,0 +1,26 @@
+[
+  {
+    "source": "/home/user/docs/report.pdf",
+    "destination": "/home/user/backup/report.pdf",
+    "size": 12345,
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "expires_at": "2025-01-01T00:00:00Z",
+    "expected_digest": "f1d9d3b932b9ffe99e9a4dbd37f063e807d100041317692a369a1c210c41f831"
+  },
+  {
+    "source": "/etc/passwd",
+    "destination": "C:\\Users\\admin\\passwd.txt",
+    "size": 0,
+    "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "expires_at": "2023-12-31T23:59:59Z",
+    "expected_digest": "5a664e3084e5f3db5b863f00b4d7ba29860557a30f1729967a38d1ee24dee031"
+  },
+  {
+    "source": "",
+    "destination": "",
+    "size": 999999999,
+    "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "expires_at": "2020-01-01T00:00:00Z",
+    "expected_digest": "1eb5bef3db514dc92dbde0c0386b6f308300bf6512663bb4060a976e7af33d8a"
+  }
+]

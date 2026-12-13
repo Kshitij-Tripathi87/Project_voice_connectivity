@@ -1,8 +1,8 @@
-name: Vanessa M4 validation
+name: Vanessa validation
 
 on:
   push:
-    branches: [main, "feat/m4-phone-orchestrator"]
+    branches: [main, "feat/m4-phone-orchestrator", "feat/m5-voice-runtime-foundation", "feat/m5-kotlin-orchestration"]
   pull_request:
     branches: [main]
 
@@ -54,8 +54,51 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force bin | Out-Null
           go build -o bin/flagship.exe ./cmd/flagship
+          go build -o bin/vanessa-pc.exe ./cmd/vanessa-pc
       - name: Python contract, policy and end-to-end tests
         shell: pwsh
         run: |
           $env:PYTHONPATH = "shared/python"
           python -m pytest tests/ -q
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Kotlin policy and orchestration tests
+        run: ./gradlew --no-daemon :core-domain:test :policy-engine:test :orchestration:test
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      # Same SHA-256 source-archive workaround as the Windows job.
+      - name: Download source snapshot
+        env:
+          REPOSITORY: ${{ github.repository }}
+          REF_NAME: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          ref=$(python3 -c "import urllib.parse,os; print(urllib.parse.quote(os.environ['REF_NAME'], safe=''))")
+          curl -fsSL -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$REPOSITORY/zipball/$ref" -o "$RUNNER_TEMP/vanessa-source.zip"
+          mkdir -p "$RUNNER_TEMP/vanessa-source"
+          unzip -q "$RUNNER_TEMP/vanessa-source.zip" -d "$RUNNER_TEMP/vanessa-source"
+          root=$(find "$RUNNER_TEMP/vanessa-source" -mindepth 1 -maxdepth 1 -type d | head -1)
+          test -n "$root"
+          cp -a "$root"/. "$GITHUB_WORKSPACE"/
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-35 build-tools;35.0.0 platform-tools"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Android unit tests and debug APK
+        run: |
+          bash ./gradlew --no-daemon :core-domain:test :policy-engine:test :orchestration:test :app:testDebugUnitTest :app:assembleDebug
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: vanessa-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

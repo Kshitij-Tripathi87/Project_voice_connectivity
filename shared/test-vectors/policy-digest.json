@@ -1,0 +1,192 @@
+[
+  {
+    "manifest": {
+      "tool_id": "file.search",
+      "version": "1.0.0",
+      "publisher": "first-party",
+      "platforms": [
+        "android",
+        "windows"
+      ],
+      "input_schema": {
+        "type": "object",
+        "properties": {}
+      },
+      "output_schema": null,
+      "risk_class": "R0",
+      "required_scopes": [],
+      "data_classes": [],
+      "network_destinations": null,
+      "idempotency": "true",
+      "timeout": null,
+      "resource_limits": null,
+      "cancellation": null,
+      "verification": null,
+      "credential_mode": null
+    },
+    "action": {
+      "tool_id": "file.search",
+      "tool_version": "1.0.0",
+      "arguments": {},
+      "target_resource": null,
+      "destination": null,
+      "amount": null,
+      "involves_secrets": false,
+      "involves_secure_screen": false,
+      "destructive": false,
+      "external_effect": false,
+      "financial": false,
+      "modifies_policy": false
+    },
+    "expected_digest": "a5cb62d07deaa23a20d379639e47233f1e8fccff9de355e11ca8582d1a5b66d2"
+  },
+  {
+    "manifest": {
+      "tool_id": "file.read",
+      "version": "1.0.0",
+      "publisher": "first-party",
+      "platforms": [
+        "windows"
+      ],
+      "input_schema": {
+        "type": "object",
+        "properties": {}
+      },
+      "output_schema": null,
+      "risk_class": "R1",
+      "required_scopes": [
+        "files.read"
+      ],
+      "data_classes": [],
+      "network_destinations": null,
+      "idempotency": "conditional",
+      "timeout": null,
+      "resource_limits": null,
+      "cancellation": null,
+      "verification": null,
+      "credential_mode": null
+    },
+    "action": {
+      "tool_id": "file.read",
+      "tool_version": "1.0.0",
+      "arguments": {
+        "pattern": "*.txt"
+      },
+      "target_resource": "/home/user/docs",
+      "destination": null,
+      "amount": null,
+      "involves_secrets": false,
+      "involves_secure_screen": false,
+      "destructive": false,
+      "external_effect": true,
+      "financial": false,
+      "modifies_policy": false
+    },
+    "expected_digest": "db918ee3440a33ca3648811b23139524c96e89ceeb66a02c587b36f164a844a0"
+  },
+  {
+    "manifest": {
+      "tool_id": "payment.execute",
+      "version": "1.0.0",
+      "publisher": "verified-third-party",
+      "platforms": [
+        "android"
+      ],
+      "input_schema": {
+        "type": "object",
+        "properties": {}
+      },
+      "output_schema": null,
+      "risk_class": "R3",
+      "required_scopes": [
+        "payments"
+      ],
+      "data_classes": [],
+      "network_destinations": null,
+      "idempotency": "false",
+      "timeout": null,
+      "resource_limits": null,
+      "cancellation": null,
+      "verification": null,
+      "credential_mode": null
+    },
+    "action": {
+      "tool_id": "payment.execute",
+      "tool_version": "1.0.0",
+      "arguments": {
+        "recipient": "alice@example.com"
+      },
+      "target_resource": null,
+      "destination": "alice@example.com",
+      "amount": 100.0,
+      "involves_secrets": false,
+      "involves_secure_screen": false,
+      "destructive": false,
+      "external_effect": false,
+      "financial": true,
+      "modifies_policy": false
+    },
+    "expected_digest": "6902d1da2c90d4ea0ddf4600acaa4971cf57c4af2516a2723c5e8a5d03fe2885"
+  },
+  {
+    "manifest": {
+      "tool_id": "test.all",
+      "version": "2.3.4",
+      "publisher": "community",
+      "platforms": [
+        "linux"
+      ],
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "a": {
+            "type": "string"
+          }
+        }
+      },
+      "output_schema": null,
+      "risk_class": "R2",
+      "required_scopes": [
+        "scope.a",
+        "scope.c",
+        "scope.b"
+      ],
+      "data_classes": [],
+      "network_destinations": null,
+      "idempotency": "true",
+      "timeout": null,
+      "resource_limits": null,
+      "cancellation": null,
+      "verification": null,
+      "credential_mode": null
+    },
+    "action": {
+      "tool_id": "test.all",
+      "tool_version": "2.3.4",
+      "arguments": {
+        "nested": {
+          "z": 1,
+          "a": 2,
+          "list": [
+            3,
+            1,
+            2
+          ]
+        },
+        "flag": true,
+        "nullfield": null,
+        "unicode": "caf\u00e9"
+      },
+      "target_resource": "/root/foo",
+      "destination": "/root/bar",
+      "amount": 123.456,
+      "involves_secrets": false,
+      "involves_secure_screen": false,
+      "destructive": false,
+      "external_effect": true,
+      "financial": false,
+      "modifies_policy": false
+    },
+    "expected_digest": "dd5af34c694e909a9d8576161f7fbba466d07c6900f2bcfc9fb1f9f616bfb715"
+  }
+]

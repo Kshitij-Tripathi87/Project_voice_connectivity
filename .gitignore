@@ -34,6 +34,11 @@ Thumbs.db
 # Logs
 *.log
 
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
 # Project-specific
 *.pem
 *.key
@@ -41,3 +46,13 @@ Thumbs.db
 *.cer
 *.db
 *.sqlite
+# Local secrets written by `elevenlabs onboard`
+/.env
+
+# Local live-demo PC state (grants, keys, ledger) — never commit
+VanessaDemo/
+
+# Local probe/test artifacts
+.acl-repair/
+.probe*/
+pytest-of-*/
