@@ -34,7 +34,11 @@ func (w *Worker) Transfer(req TransferRequest) *ResultEnvelope {
 	}
 
 	// 3. Containment: source inside a read root, destination inside a write root.
-	adapter, err := New(env.Scopes)
+	scopes, err := w.effectiveScopes(env)
+	if err != nil {
+		return deniedResult(req.TaskID, stepIDVal, "Scope outside PC grants: "+err.Error())
+	}
+	adapter, err := New(scopes)
 	if err != nil {
 		return failedResult(req.TaskID, stepIDVal, err.Error(), true)
 	}

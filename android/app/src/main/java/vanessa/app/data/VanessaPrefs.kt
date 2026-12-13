@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
+import vanessa.app.data.crypto.AndroidKeystoreFieldCipher
+import vanessa.app.transport.SeqStore
+import java.util.UUID
 
 /** One durable history summary shown on the History screen. */
 data class HistoryEntry(
@@ -22,10 +25,78 @@ data class HistoryEntry(
  * encrypted Room database with Android Keystore-protected keys on Day 2.
  * No credentials, approvals, or file contents are stored here.
  */
-class VanessaPrefs(context: Context) {
+class VanessaPrefs(context: Context) : SeqStore {
 
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
+
+    private val tokenCipher by lazy { AndroidKeystoreFieldCipher("vanessa_token_key") }
+
+    /** This phone's stable device identity (generated once, persisted). */
+    val phoneDeviceId: String
+        get() {
+            prefs.getString(KEY_PHONE_ID, null)?.let { return it }
+            val generated = UUID.randomUUID().toString()
+            prefs.edit().putString(KEY_PHONE_ID, generated).apply()
+            return generated
+        }
+
+    var pcHost: String
+        get() = prefs.getString(KEY_PC_HOST, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_PC_HOST, value).apply()
+
+    var pcPort: Int
+        get() = prefs.getInt(KEY_PC_PORT, 9847)
+        set(value) = prefs.edit().putInt(KEY_PC_PORT, value).apply()
+
+    var pcFingerprint: String
+        get() = prefs.getString(KEY_PC_FP, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_PC_FP, value).apply()
+
+    /** The PC's own device id (from its grants config), used as plan target. */
+    var pcDeviceId: String
+        get() = prefs.getString(KEY_PC_DEVICE_ID, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_PC_DEVICE_ID, value).apply()
+
+    /** Pairing token, encrypted at rest with a Keystore-backed AES key. */
+    var pcTokenHex: String?
+        get() {
+            val enc = prefs.getString(KEY_PC_TOKEN_ENC, null) ?: return null
+            return try {
+                tokenCipher.decrypt(enc)
+            } catch (e: Exception) {
+                null
+            }
+        }
+        set(value) {
+            val editor = prefs.edit()
+            if (value == null) {
+                editor.remove(KEY_PC_TOKEN_ENC)
+            } else {
+                editor.putString(KEY_PC_TOKEN_ENC, tokenCipher.encrypt(value))
+            }
+            editor.apply()
+        }
+
+    override fun nextSeq(): Long {
+        val next = prefs.getLong(KEY_FRAME_SEQ, 0L) + 1L
+        prefs.edit().putLong(KEY_FRAME_SEQ, next).apply()
+        return next
+    }
+
+    override fun resetSeq() {
+        prefs.edit().putLong(KEY_FRAME_SEQ, 0L).apply()
+    }
+
+    fun clearPairing() {
+        pcTokenHex = null
+        pcHost = ""
+        pcFingerprint = ""
+        pcDeviceId = ""
+        prefs.edit().putString(KEY_DEVICE_ID, null).putString(KEY_DEVICE_NAME, null)
+            .putString(KEY_PAIRING_CODE, null).apply()
+        resetSeq()
+    }
 
     var pairedDeviceId: String?
         get() = prefs.getString(KEY_DEVICE_ID, null)
@@ -97,5 +168,12 @@ class VanessaPrefs(context: Context) {
         const val KEY_VOICE_LOCALE = "voice_locale"
         const val KEY_TTS = "tts_enabled"
         const val KEY_HISTORY = "history"
+        const val KEY_PHONE_ID = "phone_device_id"
+        const val KEY_PC_HOST = "pc_host"
+        const val KEY_PC_PORT = "pc_port"
+        const val KEY_PC_FP = "pc_fingerprint"
+        const val KEY_PC_DEVICE_ID = "pc_device_id"
+        const val KEY_PC_TOKEN_ENC = "pc_token_enc"
+        const val KEY_FRAME_SEQ = "frame_seq"
     }
 }

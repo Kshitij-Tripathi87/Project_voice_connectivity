@@ -49,6 +49,9 @@ Thumbs.db
 # Local secrets written by `elevenlabs onboard`
 /.env
 
+# Local live-demo PC state (grants, keys, ledger) — never commit
+VanessaDemo/
+
 # Local probe/test artifacts
 .acl-repair/
 .probe*/

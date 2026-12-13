@@ -5,7 +5,7 @@ import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -39,25 +39,36 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import android.content.Context
+import androidx.biometric.BiometricPrompt
 import vanessa.app.agent.AgentSettings
 import vanessa.app.agent.Supervisor
+import vanessa.app.approval.AndroidApprovalKeys
+import vanessa.app.approval.ApprovalCanonical
+import vanessa.app.approval.ApprovalSignatureVerifier
+import vanessa.app.approval.BiometricApprovalVerifier
+import vanessa.app.approval.BiometricAvailability
 import vanessa.app.data.HistoryEntry
 import vanessa.app.data.VanessaPrefs
-import vanessa.app.transport.SecureUiApprovalVerifier
+import vanessa.app.data.room.RoomTaskRepository
+import vanessa.app.data.room.VanessaDatabase
+import vanessa.app.data.room.defaultFieldCipher
+import vanessa.app.transport.PcLinkConfig
+import vanessa.app.transport.TlsPcGateway
 import vanessa.app.transport.UnavailablePcGateway
 import vanessa.app.voice.VoiceController
-import vanessa.orchestration.InMemoryTaskRepository
 import vanessa.orchestration.OrchestrationError
 import vanessa.orchestration.OrchestrationState
 import vanessa.orchestration.PhoneOrchestrator
 import vanessa.orchestration.model.ApprovalChallenge
-import vanessa.orchestration.model.ApprovalMethod
 import vanessa.orchestration.model.ApprovalProof
 import vanessa.orchestration.model.FileCandidate
 import vanessa.orchestration.ports.Clock
 import vanessa.orchestration.ports.GrantRootProvider
 import vanessa.orchestration.ports.IdGenerator
+import vanessa.orchestration.ports.PcWorkerGateway
 import java.util.UUID
+import java.util.concurrent.Executor
 
 private enum class Screen(val label: String) {
     HOME("Home"),
@@ -74,13 +85,14 @@ private data class ChatMessage(val speaker: String, val text: String)
 private class VanessaUiState(
     val prefs: VanessaPrefs,
     val voice: VoiceController,
+    appContext: Context,
 ) {
     var screen by mutableStateOf(Screen.HOME)
     var messages by mutableStateOf(
         listOf(ChatMessage("Vanessa", "Hi, I'm Vanessa. Type or speak a request like \"Find report.pdf\".")),
     )
     var input by mutableStateOf("")
-    var history by mutableStateOf(prefs.loadHistory())
+    var history by mutableStateOf<List<HistoryEntry>>(emptyList())
     var currentTaskId by mutableStateOf<String?>(null)
     var taskState by mutableStateOf<String?>(null)
     var taskError by mutableStateOf<String?>(null)
@@ -91,22 +103,58 @@ private class VanessaUiState(
     var listening by mutableStateOf(false)
     var partialTranscript by mutableStateOf("")
     var banner by mutableStateOf<String?>(null)
+    /** Bumped after pair/unpair so screens recompose the (non-observable) link state. */
+    var pairedTick by mutableStateOf(0)
 
     var deviceNameInput by mutableStateOf(prefs.pairedDeviceName ?: "")
     var readRootInput by mutableStateOf(prefs.readRoot)
     var writeRootInput by mutableStateOf(prefs.writeRoot)
     var voiceLocale by mutableStateOf(prefs.voiceLocale)
     var ttsEnabled by mutableStateOf(prefs.ttsEnabled)
-    var pairingCode by mutableStateOf(prefs.pairingCode ?: "")
+    var pairingCodeInput by mutableStateOf("")
+    var pcHostInput by mutableStateOf(prefs.pcHost.ifBlank { "10.0.2.2" })
+    var pcPortInput by mutableStateOf(prefs.pcPort.toString())
+    var pcDeviceIdInput by mutableStateOf(prefs.pcDeviceId)
+    var pcFingerprintInput by mutableStateOf(prefs.pcFingerprint)
 
-    private val repository = InMemoryTaskRepository()
+    private val repository = RoomTaskRepository(
+        VanessaDatabase.getInstance(appContext),
+        defaultFieldCipher(),
+    )
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    /** Live link config from encrypted prefs; null while unpaired. */
+    fun linkConfig(): PcLinkConfig? {
+        val token = prefs.pcTokenHex ?: return null
+        if (prefs.pcHost.isBlank() || prefs.pcFingerprint.isBlank()) return null
+        return PcLinkConfig(
+            host = prefs.pcHost,
+            port = prefs.pcPort,
+            deviceId = prefs.phoneDeviceId,
+            tokenHex = token,
+            fingerprintHex = prefs.pcFingerprint,
+        )
+    }
+
+    val tlsGateway = TlsPcGateway(configProvider = { linkConfig() }, seqStore = prefs)
+
+    /** Paired: real TLS gateway. Unpaired: fail-closed stub. */
+    private val pcGateway = object : PcWorkerGateway {
+        override fun accept(envelope: Map<String, Any?>): Map<String, Any?> =
+            if (linkConfig() != null) tlsGateway.accept(envelope) else UnavailablePcGateway.accept(envelope)
+
+        override fun search(taskId: String, pattern: String): List<Map<String, Any?>> =
+            if (linkConfig() != null) tlsGateway.search(taskId, pattern) else UnavailablePcGateway.search(taskId, pattern)
+
+        override fun transfer(request: Map<String, Any?>): Map<String, Any?> =
+            if (linkConfig() != null) tlsGateway.transfer(request) else UnavailablePcGateway.transfer(request)
+    }
 
     private val orchestrator = PhoneOrchestrator(
         repository = repository,
-        pc = UnavailablePcGateway,
-        issuerDeviceId = UUID.randomUUID().toString(),
-        approvalVerifier = SecureUiApprovalVerifier,
+        pc = pcGateway,
+        issuerDeviceId = prefs.phoneDeviceId,
+        approvalVerifier = BiometricApprovalVerifier { AndroidApprovalKeys.publicKey() },
         grantedRootsProvider = GrantRootProvider {
             mapOf(
                 "filesystem.read" to listOf(prefs.readRoot).filter { it.isNotBlank() },
@@ -117,15 +165,72 @@ private class VanessaUiState(
         idGenerator = IdGenerator { UUID.randomUUID().toString() },
     )
 
+    init {
+        // Restart recovery: uncertain transfers become OUTCOME_UNKNOWN, never replayed.
+        try {
+            repository.recoverAfterRestart()
+        } catch (e: Exception) {
+            banner = "Task recovery failed: ${e.message}"
+        }
+        reloadHistoryFromRepository()
+    }
+
     fun agentSettings(): AgentSettings = AgentSettings(
-        pairedDeviceId = prefs.pairedDeviceId,
+        pairedDeviceId = if (linkConfig() != null && prefs.pcDeviceId.isNotBlank()) prefs.pcDeviceId else null,
         pairedDeviceName = prefs.pairedDeviceName,
         readRoot = prefs.readRoot,
         writeRoot = prefs.writeRoot,
     )
 
     val isConfigured: Boolean
-        get() = prefs.pairedDeviceId != null && prefs.readRoot.isNotBlank() && prefs.writeRoot.isNotBlank()
+        get() = linkConfig() != null && prefs.pcDeviceId.isNotBlank() &&
+            prefs.readRoot.isNotBlank() && prefs.writeRoot.isNotBlank()
+
+    /** Pair this phone with a PC using its one-time code (background thread). */
+    fun pairWithPc() {
+        val host = pcHostInput.trim()
+        val port = pcPortInput.trim().toIntOrNull()
+        val pcDeviceId = pcDeviceIdInput.trim()
+        val fingerprint = pcFingerprintInput.trim()
+        val code = pairingCodeInput.trim()
+        if (host.isEmpty() || port == null || pcDeviceId.isEmpty() || fingerprint.isEmpty() || code.isEmpty()) {
+            banner = "Pairing needs PC address, port, PC device id, fingerprint, and the 6-digit code from the PC."
+            return
+        }
+        banner = "Pairing with $host:$port…"
+        Thread {
+            val outcome = try {
+                val result = tlsGateway.pair(
+                    host = host,
+                    port = port,
+                    deviceId = prefs.phoneDeviceId,
+                    deviceName = "Vanessa phone",
+                    code = code,
+                    expectedFingerprint = fingerprint,
+                )
+                prefs.pcHost = host
+                prefs.pcPort = port
+                prefs.pcDeviceId = pcDeviceId
+                prefs.pcFingerprint = result.fingerprintHex
+                prefs.pcTokenHex = result.tokenHex
+                tlsGateway.close()
+                "Paired with PC $pcDeviceId at $host:$port."
+            } catch (e: Exception) {
+                "Pairing failed: ${e.message}"
+            }
+            mainHandler.post {
+                banner = outcome
+                pairedTick++
+            }
+        }.start()
+    }
+
+    fun unpairPc() {
+        tlsGateway.close()
+        prefs.clearPairing()
+        pairedTick++
+        banner = "Unpaired. Vanessa will not contact that PC."
+    }
 
     /** One pipeline for typed and spoken requests. Voice never approves. */
     fun submitRequest(raw: String, source: String) {
@@ -177,29 +282,35 @@ private class VanessaUiState(
 
     fun prepareApproval(candidateId: String) {
         val taskId = currentTaskId ?: return
-        try {
-            val minted = orchestrator.prepareTransfer(
-                taskId,
-                candidateId,
-                destinationName.trim().ifBlank { null },
-            )
-            challenge = minted
-            refreshFromRepository()
-            screen = Screen.APPROVAL
-        } catch (e: Exception) {
-            appendMessage("Vanessa", "Approval could not be prepared: ${e.message}")
-            refreshFromRepository()
-        }
+        val destination = destinationName.trim().ifBlank { null }
+        // prepareTransfer re-contacts the PC (accept + refresh search):
+        // network must never run on the main thread.
+        appendMessage("Vanessa", "Preparing the exact approval with your PC…")
+        Thread {
+            val outcome = try {
+                val minted = orchestrator.prepareTransfer(taskId, candidateId, destination)
+                "prepared:${minted.challengeId}"
+            } catch (e: Exception) {
+                "failed:${e.javaClass.simpleName}: ${e.message}"
+            }
+            mainHandler.post {
+                refreshFromRepository()
+                if (outcome.startsWith("prepared:")) {
+                    screen = Screen.APPROVAL
+                } else {
+                    appendMessage("Vanessa", "Approval could not be prepared: ${outcome.removePrefix("failed:")}")
+                }
+            }
+        }.start()
     }
 
-    /** Minted ONLY here, from the Approval screen tap. Never from voice/model output. */
-    fun approveDisplayedChallenge() {
+    /**
+     * Apply a biometric-signed proof (minted only by BiometricPrompt over the
+     * exact displayed challenge) and dispatch. Voice/chat can never reach here.
+     */
+    fun approveWithProof(proof: ApprovalProof) {
         val taskId = currentTaskId ?: return
         val shown = challenge ?: return
-        val proof = ApprovalProof(
-            ApprovalMethod.SECURE_UI,
-            "secure-ui-" + UUID.randomUUID().toString(),
-        )
         try {
             orchestrator.approveTransfer(taskId, shown.challengeId, shown.transferDigest, proof)
         } catch (e: Exception) {
@@ -207,7 +318,7 @@ private class VanessaUiState(
             refreshFromRepository()
             return
         }
-        appendMessage("You (approval screen)", "Approved the exact displayed transfer.")
+        appendMessage("You (biometric approval)", "Signed the exact displayed transfer with biometrics.")
         Thread {
             val outcome = try {
                 orchestrator.dispatchTransfer(taskId)
@@ -221,6 +332,8 @@ private class VanessaUiState(
             }
         }.start()
     }
+
+    fun appendSystemMessage(text: String) = appendMessage("Vanessa", text)
 
     fun rejectDisplayedChallenge() {
         val taskId = currentTaskId ?: return
@@ -237,6 +350,7 @@ private class VanessaUiState(
         currentTaskId = entry.taskId
         taskState = entry.state
         taskError = entry.lastError
+        refreshFromRepository()
         screen = Screen.TASK
     }
 
@@ -248,36 +362,29 @@ private class VanessaUiState(
             taskError = task.lastError
             candidates = task.candidates
             challenge = task.challenge
-            upsertHistory(
+        } catch (e: IllegalArgumentException) {
+            taskState = history.firstOrNull { it.taskId == taskId }?.state
+        }
+        reloadHistoryFromRepository()
+    }
+
+    private fun refreshTaskHistory() {
+        reloadHistoryFromRepository()
+    }
+
+    private fun reloadHistoryFromRepository() {
+        history = repository.allTasks()
+            .map { task ->
                 HistoryEntry(
                     taskId = task.taskId,
                     state = task.state.wireName,
                     pattern = task.plan.searchPattern,
-                    deviceName = prefs.pairedDeviceName ?: "paired PC",
+                    deviceName = prefs.pairedDeviceName ?: prefs.pcDeviceId.ifBlank { "paired PC" },
                     updatedAt = task.updatedAt,
                     lastError = task.lastError,
-                ),
-            )
-        } catch (e: IllegalArgumentException) {
-            // History summary survives after the in-memory session task is gone.
-            taskState = history.firstOrNull { it.taskId == taskId }?.state
-        }
-    }
-
-    private fun refreshTaskHistory() {
-        val taskId = currentTaskId ?: return
-        refreshFromRepository()
-        if (history.none { it.taskId == taskId }) {
-            upsertHistory(
-                HistoryEntry(taskId, "blocked", "", prefs.pairedDeviceName ?: "paired PC", "", "blocked by policy"),
-            )
-        }
-    }
-
-    private fun upsertHistory(entry: HistoryEntry) {
-        val updated = listOf(entry) + history.filter { it.taskId != entry.taskId }
-        history = updated
-        prefs.saveHistory(updated)
+                )
+            }
+            .sortedByDescending { it.updatedAt }
     }
 
     private fun appendMessage(speaker: String, text: String) {
@@ -285,7 +392,7 @@ private class VanessaUiState(
     }
 }
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     private lateinit var voice: VoiceController
 
@@ -295,7 +402,7 @@ class MainActivity : ComponentActivity() {
         voice = VoiceController(this)
         setContent {
             MaterialTheme {
-                VanessaApp(prefs, voice)
+                VanessaApp(prefs, voice, this@MainActivity)
             }
         }
     }
@@ -308,9 +415,9 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-private fun VanessaApp(prefs: VanessaPrefs, voice: VoiceController) {
+private fun VanessaApp(prefs: VanessaPrefs, voice: VoiceController, activity: FragmentActivity) {
     val context = LocalContext.current
-    val state = remember { VanessaUiState(prefs, voice) }
+    val state = remember { VanessaUiState(prefs, voice, context.applicationContext) }
     var micPermissionRequested by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -399,7 +506,7 @@ private fun VanessaApp(prefs: VanessaPrefs, voice: VoiceController) {
                     Screen.HOME -> HomeScreen(state, ::startListening)
                     Screen.VOICE -> VoiceScreen(state, ::startListening)
                     Screen.TASK -> TaskScreen(state)
-                    Screen.APPROVAL -> ApprovalScreen(state)
+                    Screen.APPROVAL -> ApprovalScreen(state, activity)
                     Screen.HISTORY -> HistoryScreen(state)
                     Screen.DEVICES -> DevicesScreen(state)
                     Screen.SETTINGS -> SettingsScreen(state)
@@ -526,7 +633,7 @@ private fun TaskScreen(state: VanessaUiState) {
     Text("Steps: planned → searching → candidates → approval → transfer → verified", style = MaterialTheme.typography.titleSmall)
     Spacer(Modifier.height(12.dp))
     if (state.candidates.isEmpty()) {
-        Text("No candidates yet. When the paired-PC channel is connected (Day 2), search results appear here.")
+        Text("No candidates yet. Search results from your paired PC appear here.")
     } else {
         state.candidates.forEach { candidate ->
             Card(modifier = Modifier.fillMaxWidth()) {
@@ -568,8 +675,55 @@ private fun TaskScreen(state: VanessaUiState) {
     }
 }
 
+/**
+ * Show BiometricPrompt bound to the exact challenge; on success the
+ * Keystore signature becomes the approval proof. No fallback path exists.
+ */
+private fun promptBiometricApproval(
+    activity: FragmentActivity,
+    state: VanessaUiState,
+    challenge: ApprovalChallenge,
+) {
+    val taskId = state.currentTaskId ?: return
+    val signature = try {
+        AndroidApprovalKeys.newSigner().also {
+            it.update(ApprovalCanonical.bytes(taskId, challenge))
+        }
+    } catch (e: Exception) {
+        state.appendSystemMessage("Biometric signing key unavailable: ${e.message}")
+        return
+    }
+    val executor: Executor = ContextCompat.getMainExecutor(activity)
+    val prompt = BiometricPrompt(activity, executor, object : BiometricPrompt.AuthenticationCallback() {
+        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+            try {
+                val sig = result.cryptoObject?.signature
+                    ?: throw IllegalStateException("missing crypto object")
+                val proof = ApprovalProof(
+                    vanessa.orchestration.model.ApprovalMethod.SYSTEM_BIOMETRIC,
+                    ApprovalSignatureVerifier.newAssertion(sig.sign()),
+                )
+                state.approveWithProof(proof)
+            } catch (e: Exception) {
+                state.appendSystemMessage("Biometric approval failed: ${e.message}")
+                state.refreshFromRepository()
+            }
+        }
+
+        override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+            state.appendSystemMessage("Biometric approval cancelled or failed ($errorCode): $errString")
+        }
+    })
+    val info = BiometricPrompt.PromptInfo.Builder()
+        .setTitle("Approve this exact transfer")
+        .setSubtitle(challenge.destination)
+        .setNegativeButtonText("Cancel")
+        .build()
+    prompt.authenticate(info, BiometricPrompt.CryptoObject(signature))
+}
+
 @Composable
-private fun ApprovalScreen(state: VanessaUiState) {
+private fun ApprovalScreen(state: VanessaUiState, activity: FragmentActivity) {
     Text("Approval", style = MaterialTheme.typography.headlineSmall)
     Spacer(Modifier.height(8.dp))
     val shown = state.challenge
@@ -591,19 +745,27 @@ private fun ApprovalScreen(state: VanessaUiState) {
         }
     }
     Spacer(Modifier.height(12.dp))
+    val biometricAvailable = BiometricAvailability.canAuthenticate(activity)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = state::approveDisplayedChallenge) { Text("Approve exact transfer") }
+        Button(
+            onClick = { promptBiometricApproval(activity, state, shown) },
+            enabled = biometricAvailable,
+        ) { Text("Approve with biometrics") }
         OutlinedButton(onClick = state::rejectDisplayedChallenge) { Text("Reject") }
     }
-    Spacer(Modifier.height(8.dp))
-    Text("Approving here is the only approval path. Voice and chat messages cannot approve.")
+    Spacer(Modifier.height(12.dp))
+    if (!biometricAvailable) {
+        Text("Biometrics are not available/enrolled on this device, so approval is disabled. Enroll a fingerprint or face lock in Android Settings, then return here.")
+        Spacer(Modifier.height(8.dp))
+    }
+    Text("Biometric signature over this exact challenge is the only approval path. Voice and chat messages cannot approve.")
 }
 
 @Composable
 private fun HistoryScreen(state: VanessaUiState) {
     Text("History", style = MaterialTheme.typography.headlineSmall)
     Spacer(Modifier.height(8.dp))
-    Text("Task summaries persist on this device. Full encrypted task storage lands Day 2.")
+    Text("Tasks persist encrypted on this device (Room + Keystore keys) and survive restarts.")
     Spacer(Modifier.height(12.dp))
     if (state.history.isEmpty()) {
         Text("No tasks yet.")
@@ -629,48 +791,69 @@ private fun HistoryScreen(state: VanessaUiState) {
 private fun DevicesScreen(state: VanessaUiState) {
     Text("Paired devices", style = MaterialTheme.typography.headlineSmall)
     Spacer(Modifier.height(8.dp))
-    val deviceId = state.prefs.pairedDeviceId
-    if (deviceId == null) {
+    @Suppress("UNUSED_EXPRESSION") state.pairedTick // read to subscribe to pair/unpair changes
+    val link = state.linkConfig()
+    if (link == null) {
         Text("Not paired yet.")
     } else {
-        Text("Paired PC: ${state.prefs.pairedDeviceName ?: "Windows PC"}")
-        Text("Device id: $deviceId")
-    }
-    Spacer(Modifier.height(12.dp))
-    OutlinedTextField(
-        value = state.deviceNameInput,
-        onValueChange = { state.deviceNameInput = it },
-        label = { Text("PC name (e.g. Study PC)") },
-        modifier = Modifier.fillMaxWidth(),
-    )
-    Spacer(Modifier.height(8.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = {
-            state.prefs.pairedDeviceId = UUID.randomUUID().toString()
-            state.prefs.pairedDeviceName = state.deviceNameInput.trim().ifBlank { "Windows PC" }
-            val code = "%06d".format(kotlin.random.Random.nextInt(0, 1_000_000))
-            state.pairingCode = code
-            state.prefs.pairingCode = code
-            state.banner = "Pairing code $code — enter it on the PC worker to finish pairing (Day 2 channel)."
-        }) { Text("Generate pairing") }
-        if (deviceId != null) {
-            OutlinedButton(onClick = {
-                state.prefs.pairedDeviceId = null
-                state.prefs.pairedDeviceName = null
-                state.prefs.pairingCode = null
-                state.pairingCode = ""
-                state.banner = "Unpaired. Vanessa will not contact that PC."
-            }) { Text("Unpair") }
-        }
-    }
-    if (state.pairingCode.isNotBlank()) {
-        Spacer(Modifier.height(12.dp))
-        Text("Pairing code: ${state.pairingCode}")
+        Text("Paired PC: ${state.prefs.pcDeviceId}")
+        Text("Address: ${link.host}:${link.port}")
+        Text("Phone device id: ${link.deviceId}")
+        Text("Pinned fingerprint: ${link.fingerprintHex.take(23)}…")
     }
     Spacer(Modifier.height(12.dp))
     Text(
-        "Day-1 pilot note: pairing identity is stored on this phone. The authenticated " +
-            "phone↔PC channel (and its tests) land on Day 2 — the app fails closed until then.",
+        "On the PC: run vanessa-pc with your grants config, then " +
+            "`vanessa-pc -paircode` for a one-time code and `-fingerprint` for the " +
+            "certificate fingerprint. Enter both below (they must match).",
+    )
+    Spacer(Modifier.height(12.dp))
+    OutlinedTextField(
+        value = state.pcHostInput,
+        onValueChange = { state.pcHostInput = it },
+        label = { Text("PC address (IP on your network)") },
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Spacer(Modifier.height(8.dp))
+    OutlinedTextField(
+        value = state.pcPortInput,
+        onValueChange = { state.pcPortInput = it },
+        label = { Text("PC port") },
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Spacer(Modifier.height(8.dp))
+    OutlinedTextField(
+        value = state.pcDeviceIdInput,
+        onValueChange = { state.pcDeviceIdInput = it },
+        label = { Text("PC device id (from PC grants config)") },
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Spacer(Modifier.height(8.dp))
+    OutlinedTextField(
+        value = state.pcFingerprintInput,
+        onValueChange = { state.pcFingerprintInput = it },
+        label = { Text("PC certificate fingerprint (SHA-256)") },
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Spacer(Modifier.height(8.dp))
+    OutlinedTextField(
+        value = state.pairingCodeInput,
+        onValueChange = { state.pairingCodeInput = it },
+        label = { Text("One-time pairing code from the PC") },
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Spacer(Modifier.height(12.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = state::pairWithPc) { Text("Pair with code") }
+        if (link != null) {
+            OutlinedButton(onClick = state::unpairPc) { Text("Unpair") }
+        }
+    }
+    Spacer(Modifier.height(12.dp))
+    Text(
+        "The pairing token is stored encrypted on this phone. The PC can revoke " +
+            "this phone any time with `vanessa-pc -revoke <phone-device-id>`; " +
+            "revoked phones are rejected immediately.",
     )
 }
 
@@ -722,6 +905,15 @@ private fun SettingsScreen(state: VanessaUiState) {
             },
         )
     }
+    Spacer(Modifier.height(12.dp))
+    val context = LocalContext.current
+    Text(
+        if (BiometricAvailability.canAuthenticate(context)) {
+            "Biometric approval: available (strong biometrics enrolled)."
+        } else {
+            "Biometric approval: not available — enroll fingerprint/face in Android Settings. Approvals stay disabled until then."
+        },
+    )
     Spacer(Modifier.height(12.dp))
     Text(
         "Permissions: microphone is requested only when you push-to-talk. Vanessa never " +

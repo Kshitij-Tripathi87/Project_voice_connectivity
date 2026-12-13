@@ -26,9 +26,21 @@ type request struct {
 func main() {
 	ledgerDir := flag.String("ledger", "", "durable ledger directory")
 	self := flag.String("self", "pc-1", "this device id")
+	grantsPath := flag.String("grants", "", "optional PC-owned grants config (production transport requires it)")
 	flag.Parse()
 
-	worker, err := pc.NewWorker(*self, *ledgerDir)
+	var worker *pc.Worker
+	var err error
+	if *grantsPath != "" {
+		grants, gerr := pc.LoadGrants(*grantsPath)
+		if gerr != nil {
+			fatal(gerr)
+		}
+		worker, err = pc.NewWorkerWithGrants(*self, *ledgerDir, grants)
+	} else {
+		// Local stdio harness mode only; the network server never runs without grants.
+		worker, err = pc.NewWorker(*self, *ledgerDir)
+	}
 	if err != nil {
 		fatal(err)
 	}

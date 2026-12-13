@@ -24,9 +24,13 @@ type Candidate struct {
 type Worker struct {
 	Self   string
 	ledger *Ledger
+	grants *Grants // nil only in local stdio harness mode; production requires grants
 	tasks  map[string]*TaskEnvelope
 }
 
+// NewWorker creates a worker without PC-owned grants (local stdio harness
+// only, where the caller already runs on the PC). The network transport must
+// use NewWorkerWithGrants so the PC enforces its own authority.
 func NewWorker(selfDeviceID string, ledgerDir string) (*Worker, error) {
 	l, err := NewLedger(ledgerDir)
 	if err != nil {
@@ -35,12 +39,54 @@ func NewWorker(selfDeviceID string, ledgerDir string) (*Worker, error) {
 	return &Worker{Self: selfDeviceID, ledger: l, tasks: map[string]*TaskEnvelope{}}, nil
 }
 
+// NewWorkerWithGrants creates a worker bound to PC-owned grants. Envelopes
+// requesting authority beyond these grants are rejected at Accept time and
+// re-checked before search/transfer execution.
+func NewWorkerWithGrants(selfDeviceID string, ledgerDir string, grants *Grants) (*Worker, error) {
+	if grants == nil {
+		return nil, fmt.Errorf("worker requires PC-owned grants")
+	}
+	if err := grants.validate(); err != nil {
+		return nil, err
+	}
+	if grants.DeviceID != selfDeviceID {
+		return nil, fmt.Errorf("grants device_id %q does not match worker identity %q",
+			grants.DeviceID, selfDeviceID)
+	}
+	l, err := NewLedger(ledgerDir)
+	if err != nil {
+		return nil, err
+	}
+	return &Worker{
+		Self:   selfDeviceID,
+		ledger: l,
+		grants: grants,
+		tasks:  map[string]*TaskEnvelope{},
+	}, nil
+}
+
+// effectiveScopes returns the scopes execution may use: the accepted
+// envelope scopes, re-validated against PC grants when configured.
+func (w *Worker) effectiveScopes(env *TaskEnvelope) (map[string][]string, error) {
+	if w.grants != nil {
+		if err := w.grants.ValidateScopes(env.Scopes); err != nil {
+			return nil, err
+		}
+	}
+	return env.Scopes, nil
+}
+
 // Accept validates and durably persists a task envelope. Must be called
 // before any acknowledgement.
 func (w *Worker) Accept(data []byte, now time.Time) (bool, error) {
 	env, err := Parse(data, w.Self, now)
 	if err != nil {
 		return false, err
+	}
+	if w.grants != nil {
+		if err := w.grants.ValidateEnvelope(env); err != nil {
+			return false, err
+		}
 	}
 	// Persist and collision-check before exposing the envelope to execution.
 	// A rejected duplicate must never replace the original in-memory scopes.
@@ -67,7 +113,11 @@ func (w *Worker) Search(taskID, pattern string) ([]Candidate, error) {
 	if err != nil {
 		return nil, err
 	}
-	adapter, err := New(map[string][]string(env.Scopes))
+	scopes, err := w.effectiveScopes(env)
+	if err != nil {
+		return nil, err
+	}
+	adapter, err := New(map[string][]string(scopes))
 	if err != nil {
 		return nil, err
 	}
