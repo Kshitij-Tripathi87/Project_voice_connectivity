@@ -43,3 +43,8 @@ Thumbs.db
 *.sqlite
 # Local secrets written by `elevenlabs onboard`
 /.env
+
+# Local probe/test artifacts
+.acl-repair/
+.probe*/
+pytest-of-*/

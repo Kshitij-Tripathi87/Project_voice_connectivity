@@ -1,10 +1,6 @@
 plugins {
-    kotlin("jvm") version "1.9.23" apply false
-}
-
-subprojects {
-    apply(plugin = "org.jetbrains.kotlin.jvm")
-    extensions.configure<org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension> {
-        jvmToolchain(17)
-    }
+    id("com.android.application") version "8.5.2" apply false
+    id("org.jetbrains.kotlin.android") version "2.0.21" apply false
+    id("org.jetbrains.kotlin.plugin.compose") version "2.0.21" apply false
+    kotlin("jvm") version "2.0.21" apply false
 }
