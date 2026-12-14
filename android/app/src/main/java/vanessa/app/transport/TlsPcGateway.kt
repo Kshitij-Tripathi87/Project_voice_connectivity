@@ -1,5 +1,10 @@
 package vanessa.app.transport
 
+import vanessa.app.provider.ChatRequest
+import vanessa.app.provider.ChatResponse
+import vanessa.app.provider.PcInferenceLink
+import vanessa.app.provider.PcInferenceTarget
+import vanessa.app.provider.PcInferenceWire
 import vanessa.orchestration.ports.PcWorkerGateway
 import java.io.BufferedReader
 import java.io.BufferedWriter
@@ -46,7 +51,8 @@ class TlsPcGateway(
     private val configProvider: () -> PcLinkConfig?,
     private val seqStore: SeqStore,
     private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1000L },
-) : PcWorkerGateway {
+    private val clockMillis: () -> Long = { System.currentTimeMillis() },
+) : PcWorkerGateway, PcInferenceLink {
 
     private val lock = Any()
     private var socket: SSLSocket? = null
@@ -122,19 +128,36 @@ class TlsPcGateway(
             ?: throw IOException("transfer response missing result envelope")
     }
 
+    /**
+     * PC inference gateway (P4). The request is bounded and carries no
+     * credential or URL; the PC enforces consent, budget and quota. A lost
+     * response is an [IOException] and is never retried as if it succeeded.
+     */
+    override fun chat(request: ChatRequest, target: PcInferenceTarget): ChatResponse {
+        val body = JsonWire.write(PcInferenceWire.requestBody(request, target, clockMillis()))
+        val timeoutMs = (request.deadlineEpochMillis - clockMillis() + GATEWAY_GRACE_MS)
+            .coerceIn(1_000L, PcInferenceWire.MAX_DEADLINE_MS + GATEWAY_GRACE_MS)
+        val responseBody = call(
+            PcInferenceWire.OP, body,
+            timeoutSeconds = ((timeoutMs + 999) / 1000).toInt(),
+            retryable = false,
+        )["body"] as? Map<*, *> ?: throw IOException("chat response missing body")
+        return PcInferenceWire.parseResponse(responseBody)
+    }
+
     fun close() {
         synchronized(lock) { closeLocked() }
     }
 
-    private fun call(op: String, body: String, timeoutSeconds: Int): Map<String, Any?> {
+    /**
+     * One authenticated exchange. Idempotent reads retry once on a dropped
+     * idle connection; transfer and chat never do ([retryable] = false) because
+     * a lost response must surface as OUTCOME_UNKNOWN / failure, not replay.
+     */
+    private fun call(op: String, body: String, timeoutSeconds: Int, retryable: Boolean = op != "transfer"): Map<String, Any?> {
         val config = configProvider() ?: throw IOException("PC is not paired")
         synchronized(lock) {
-            // accept/search are idempotent reads: a connection dropped while
-            // idle (server read deadline) is retried once on a fresh TLS
-            // session with a new sequence number. Transfer is NEVER retried
-            // here — the orchestrator maps a lost transfer response to
-            // OUTCOME_UNKNOWN instead of replaying the dispatch.
-            val attempts = if (op == "transfer") 1 else 2
+            val attempts = if (retryable) 2 else 1
             var lastError: IOException? = null
             repeat(attempts) {
                 try {
@@ -250,6 +273,7 @@ class TlsPcGateway(
         private const val ACCEPT_TIMEOUT_SECONDS = 30
         private const val SEARCH_TIMEOUT_SECONDS = 60
         private const val TRANSFER_TIMEOUT_SECONDS = 300
+        private const val GATEWAY_GRACE_MS = 2_000L
 
         private fun pinnedSocketFactory(expectedFingerprintHex: String): SSLSocketFactory {
             val trustManager = object : X509TrustManager {

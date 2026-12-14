@@ -11,6 +11,7 @@ package pc
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -115,17 +116,25 @@ func LoadOrCreateTLSConfig(stateDir string) (*tls.Config, string, error) {
 	return &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12}, CertFingerprint(der), nil
 }
 
-// Server serves authenticated frames to the Worker.
+// Server serves authenticated frames to the Worker and, when configured, to
+// the inference gateway.
 type Server struct {
 	worker      *Worker
 	store       *DeviceStore
 	fingerprint string
+	inference   *InferenceGateway // nil disables the chat op
 	now         func() time.Time
 }
 
 // NewServer builds a transport server. now is injectable for tests.
 func NewServer(worker *Worker, store *DeviceStore, fingerprint string) *Server {
 	return &Server{worker: worker, store: store, fingerprint: fingerprint, now: time.Now}
+}
+
+// WithInference attaches the PC inference gateway, enabling the "chat" op.
+func (s *Server) WithInference(g *InferenceGateway) *Server {
+	s.inference = g
+	return s
 }
 
 // ServeTLS listens on addr until the listener errors (tests close it).
@@ -281,9 +290,33 @@ func (s *Server) dispatch(frame *Frame) Response {
 			return errorResponse("has: bad body")
 		}
 		return Response{OK: true, Body: mustJSON(map[string]any{"has": s.worker.Has(body.TaskID)})}
+	case "chat":
+		return s.handleChat(frame.Body)
 	default:
 		return errorResponse("unknown op " + frame.Op)
 	}
+}
+
+// handleChat is the narrow inference operation: strict schema first, then the
+// gateway's consent/budget/quota checks. Errors are already redacted by the
+// gateway and never contain credentials.
+func (s *Server) handleChat(body json.RawMessage) Response {
+	if s.inference == nil {
+		return errorResponse("chat: inference is not configured on this PC")
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	var req GatewayRequest
+	if err := dec.Decode(&req); err != nil {
+		return errorResponse("chat: bad request: " + err.Error())
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(req.DeadlineMS)*time.Millisecond+time.Second)
+	defer cancel()
+	resp, err := s.inference.Complete(ctx, &req)
+	if err != nil {
+		return errorResponse("chat: " + err.Error())
+	}
+	return Response{OK: true, Body: mustJSON(resp)}
 }
 
 func mustJSON(v any) json.RawMessage {
